@@ -67,3 +67,32 @@ today's leads directly from the database, using an IST day window pinned
 with `+05:30` like the digest fix. The database is shared by every copy
 and survives restarts, so every copy now returns the same correct count.
 The new test in `test/stats.test.js` passes, along with all other tests.
+
+
+## Incident 3: Leads list takes several seconds to load
+
+### How I found it
+
+In `server/app.js`, the leads list first ran one query to fetch all
+leads, then looped over them and ran two more queries for every lead:
+one for the owner's name and one to count its notes. This is the classic
+N+1 query problem. With 400 leads that is 801 queries for one page. The
+README says every production query is a network round trip of about
+10 ms, so the list could take around 8 seconds. It felt fast on a laptop
+because the local database answers almost instantly. I wrote a test
+with 20 leads that counts the queries: the list ran 42 queries.
+
+### What caused it
+
+Owner name and notes count were fetched per lead in a loop instead of
+being fetched together with the leads. The number of queries grew with
+the number of leads, so the page got slower as the data grew.
+
+### How I fixed it
+
+I replaced the loop with a single SQL query that uses
+`LEFT JOIN users` for the owner name and `LEFT JOIN notes` with
+`COUNT(notes.id)` for the notes count, grouped by lead. The list now
+runs one query no matter how many leads there are, and returns exactly
+the same fields as before. The new test in `test/leads-list.test.js`
+passes, along with all other tests.
