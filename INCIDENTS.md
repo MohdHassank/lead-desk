@@ -96,3 +96,33 @@ I replaced the loop with a single SQL query that uses
 runs one query no matter how many leads there are, and returns exactly
 the same fields as before. The new test in `test/leads-list.test.js`
 passes, along with all other tests.
+
+
+## Incident 4: Sales manager can see Accounts team leads
+
+### How I found it
+
+The access rules are in `server/lib/access.js`. The comment at the top
+states the correct rule — a manager sees every lead in their team — but
+the code grouped managers with admins:
+`if (user.role === 'admin' || user.role === 'manager')` returned
+`where: '1 = 1'`, which means no filter at all. I also checked the
+single-lead route in `server/app.js` and found it only checked the lead
+id, not whether the lead belongs to the user's team, so another team's
+lead could be opened directly by guessing its id. I wrote a test where
+a sales manager lists leads and opens an accounts lead; before the fix
+the accounts lead appeared in the list.
+
+### What caused it
+
+Managers were given the same unrestricted scope as admins, so the team
+filter was never applied for them. The lead detail and add-note routes
+did not apply any scope check either.
+
+### How I fixed it
+
+In `access.js`, only admins get the unrestricted scope now; managers get
+`leads.team = ?` with their own team. The lead detail and add-note
+routes in `app.js` now apply the same scope, so a lead outside the
+user's scope returns 404. The new test in `test/access.test.js` passes,
+along with all other tests.
