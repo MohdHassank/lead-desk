@@ -77,11 +77,6 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
       body: `Hi ${name.trim()}, thanks for getting in touch. Our ${leadTeam} team will reply shortly.`,
     });
 
-    // if (clock().toDateString() !== counterDay) {
-    //   counterDay = clock().toDateString();
-    //   leadsToday = 0;
-    // }
-    // leadsToday += 1;
 
     res.status(201).json({ id: Number(result.lastInsertRowid) });
   });
