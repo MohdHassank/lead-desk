@@ -126,3 +126,34 @@ In `access.js`, only admins get the unrestricted scope now; managers get
 routes in `app.js` now apply the same scope, so a lead outside the
 user's scope returns 404. The new test in `test/access.test.js` passes,
 along with all other tests.
+
+
+## Incident 5: Notes show up empty after the latest migration
+
+### How I found it
+
+Migration `003_notes_content.sql` added a new `content` column to notes
+and was supposed to copy the old text from `body` into it. Its copy
+statement was `UPDATE notes SET content = body WHERE content IS NOT NULL`.
+A brand-new column is NULL for every existing row, so that condition
+matched no rows and nothing was copied. The app reads notes from
+`content`, so every old note appeared empty, even though the text was
+still safe in `body`. I reproduced this in a test by running migrations
+001 to 003, inserting a note the old way, and confirming its content was
+NULL and the lead detail returned null text.
+
+### What caused it
+
+The backfill condition was backwards: it copied only into rows that
+already had content, instead of rows where content was still empty.
+
+### How I fixed it
+
+Migrations 001 to 003 have already run in production, and the README
+says an applied migration must not be edited, so I added a new migration
+`004_notes_content_backfill.sql` that runs
+`UPDATE notes SET content = body WHERE content IS NULL`. I also made the
+lead detail query read `COALESCE(notes.content, notes.body)` so a note
+can never show empty while its text exists, and updated the seed data to
+write both columns. The new tests in `test/notes.test.js` pass, along
+with all other tests.
