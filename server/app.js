@@ -9,9 +9,15 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
   const app = express();
   app.use(express.json());
 
-  // Counter for the dashboard. Reset when the day changes.
-  let leadsToday = 0;
-  let counterDay = clock().toDateString();
+  // "Today" for the dashboard means today in IST, whatever timezone
+  // the server itself runs in.
+  function istTodayWindow() {
+    const istOffsetMs = 5.5 * 60 * 60 * 1000;
+    const ymd = new Date(clock().getTime() + istOffsetMs).toISOString().slice(0, 10);
+    const start = new Date(`${ymd}T00:00:00+05:30`);
+    const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+    return { start, end };
+  }
 
   function currentUser(req) {
     const id = Number(req.get('x-user-id'));
@@ -50,17 +56,24 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
       .prepare('INSERT INTO leads (name, email, phone, message, team, submission_id) VALUES (?, ?, ?, ?, ?, ?)')
       .run(name.trim(), email.trim(), phone ?? null, message.trim(), leadTeam, submission_id ?? null);
 
-    if (clock().toDateString() !== counterDay) {
-      counterDay = clock().toDateString();
-      leadsToday = 0;
-    }
-    leadsToday += 1;
+    // if (clock().toDateString() !== counterDay) {
+    //   counterDay = clock().toDateString();
+    //   leadsToday = 0;
+    // }
+    // leadsToday += 1;
 
     res.status(201).json({ id: Number(result.lastInsertRowid) });
   });
 
   app.get('/api/stats', (req, res) => {
-    res.json({ leadsToday });
+    // Count from the database, not server memory: Lambda runs several
+    // copies of this API, each with its own memory, so an in-memory
+    // counter drops back to zero whenever a fresh copy answers.
+    const { start, end } = istTodayWindow();
+    const { n } = db
+      .prepare('SELECT COUNT(*) AS n FROM leads WHERE created_at >= ? AND created_at < ?')
+      .get(start.toISOString(), end.toISOString());
+    res.json({ leadsToday: n });
   });
 
   app.get('/api/leads', requireUser, (req, res) => {
