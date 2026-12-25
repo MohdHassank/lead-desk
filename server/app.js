@@ -45,16 +45,37 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
       return res.status(400).json({ error: 'Name, a valid email and a message are required' });
     }
     const leadTeam = TEAMS.includes(team) ? team : 'sales';
+    const submissionId = typeof submission_id === 'string' && submission_id.trim() ? submission_id.trim() : null;
+
+    // Idempotency: the form reuses the same submission_id on a double tap.
+    // If this submission already created a lead, return that lead instead
+    // of creating a duplicate and sending a second thank-you email.
+    if (submissionId) {
+      const existing = db.prepare('SELECT id FROM leads WHERE submission_id = ?').get(submissionId);
+      if (existing) return res.status(201).json({ id: existing.id });
+    }
+
+    let result;
+    try {
+      result = db
+        .prepare('INSERT INTO leads (name, email, phone, message, team, submission_id) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(name.trim(), email.trim(), phone ?? null, message.trim(), leadTeam, submissionId);
+    } catch (err) {
+      // Two identical submissions arriving together: the unique index on
+      // submission_id lets only one insert win. The loser returns the
+      // winner's lead and does not send another email.
+      if (submissionId && /UNIQUE constraint failed/.test(err.message)) {
+        const existing = db.prepare('SELECT id FROM leads WHERE submission_id = ?').get(submissionId);
+        if (existing) return res.status(201).json({ id: existing.id });
+      }
+      throw err;
+    }
 
     await mailer.send({
       to: email,
       subject: 'Thanks for your enquiry',
       body: `Hi ${name.trim()}, thanks for getting in touch. Our ${leadTeam} team will reply shortly.`,
     });
-
-    const result = db
-      .prepare('INSERT INTO leads (name, email, phone, message, team, submission_id) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(name.trim(), email.trim(), phone ?? null, message.trim(), leadTeam, submission_id ?? null);
 
     // if (clock().toDateString() !== counterDay) {
     //   counterDay = clock().toDateString();
