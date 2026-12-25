@@ -157,3 +157,36 @@ lead detail query read `COALESCE(notes.content, notes.body)` so a note
 can never show empty while its text exists, and updated the seed data to
 write both columns. The new tests in `test/notes.test.js` pass, along
 with all other tests.
+
+
+## Incident 6: Duplicate leads and duplicate thank-you emails
+
+### How I found it
+
+The enquiry form already sends a `submission_id` that stays the same
+when Send is tapped twice, which is exactly what is needed to recognise
+a repeat submission. But in `server/app.js` the create-lead route never
+checked that id: it sent the thank-you email first and then inserted a
+new lead every time, and the database had no uniqueness rule on
+`submission_id`. I wrote a test that sends the same submission twice at
+the same time, like a double tap on a slow connection; it created two
+leads with different ids.
+
+### What caused it
+
+The submission was not idempotent. The form provided the identifier
+needed to deduplicate, but the server stored it without ever using it,
+so every retry or double tap created a fresh lead and a fresh email.
+
+### How I fixed it
+
+The create-lead route now checks `submission_id` first and returns the
+existing lead if that submission was already recorded, without sending
+another email. A new migration,
+`005_unique_submission_id.sql`, removes existing duplicates (keeping the
+earliest lead and moving its notes) and adds a unique index on
+`submission_id`, so even two identical requests arriving together can
+only insert one lead; the other returns the winner's lead. The
+thank-you email is now sent after the lead is created, only for a new
+lead. The new test in `test/duplicate.test.js` passes, along with all
+other tests.
