@@ -37,3 +37,33 @@ I pinned the start of the window to IST, the same way the end already
 was: `new Date(\`${ymd}T00:00:00+05:30\`)`, and corrected the misleading
 comment. The new test in `test/digest.test.js` now passes, along with the
 existing tests.
+
+
+## Incident 2: "Leads today" counter drops back to zero on the live site
+
+### How I found it
+
+In `server/app.js`, the counter was a plain variable:
+`let leadsToday = 0`. It was increased in memory every time a lead was
+created, and `/api/stats` returned that variable. The README says the
+API runs on AWS Lambda, which runs several copies of the API at the same
+time and shuts idle copies down. Each copy has its own memory, so each
+copy had its own counter. On a laptop there is only one copy, which is
+why it worked there. I wrote a test that puts two of today's leads in
+the database and asks a fresh server instance for the counter. It
+returned 0 instead of 2.
+
+### What caused it
+
+The counter lived in server memory instead of the database. Whenever the
+dashboard request reached a fresh or different Lambda copy, that copy's
+counter was still at zero, so the dashboard showed zero even though the
+leads existed.
+
+### How I fixed it
+
+I removed the in-memory counter completely. `/api/stats` now counts
+today's leads directly from the database, using an IST day window pinned
+with `+05:30` like the digest fix. The database is shared by every copy
+and survives restarts, so every copy now returns the same correct count.
+The new test in `test/stats.test.js` passes, along with all other tests.
